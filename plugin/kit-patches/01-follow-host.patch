@@ -1,0 +1,30 @@
+--- tools/gen_vst.py	2026-11-21 14:33:19
++++ tools/gen_vst.py	2026-11-21 14:33:19
+@@ -188,6 +188,12 @@
+         # ranges a slow Q-Link turn races through (a MIDI channel, a list of sets) want more; the data wheel then
+         # takes that many clicks per step too, since MPC sends both alike.
+         qticks = int(p.get("qlink_ticks", 0))
++        # "follow_host": true -- (patch, mpc-wavetable-lfo) an option list that follows the host's position, rounded to
++        # the nearest option, with no settle(). On the Live III a Q-Link sends MPC's own count in steps of 1/128, and the
++        # page draws that count, so settle() put the engine up to one option ahead and the page flickered. Stored as
++        # qlink_ticks -1. The cost: about (128 / (options - 1)) Q-Link events or (100 / (options - 1)) wheel clicks an option.
++        if p.get("follow_host"):
++            qticks = -1
+         # "poll": false -- a "display":"string" param the wrapper should not poll for "<key>_on" (every 10 ms) and
+         # for text changes (every 100 ms; housekeeping in vst2_wrap.c): a readout that only changes on a tap, or
+         # one whose get_param() is costly. Left out of the polling too, without saying so: one the layout never mentions
+--- wrapper/vst2_wrap.c	2026-11-21 14:33:19
++++ wrapper/vst2_wrap.c	2026-11-21 14:33:19
+@@ -326,7 +326,11 @@
+          * wheel then takes qlink_ticks clicks per option too: opt in only where that is wanted. */
+         float pos = clamp01(n) * (p->nopts - 1), cur = get_norm(w, i) * (p->nopts - 1), idx;
+         nudge = fabsf(pos - roundf(pos)) > 0.001f;
+-        if (p->qlink_ticks > 1 && nudge && fabsf(pos - cur) < 0.5f) {
++        if (p->qlink_ticks < 0) {            /* "follow_host" (patch): the host's own position, rounded */
++            w->qacc[i] = 0;
++            w->last_pos[i] = pos;
++            idx = roundf(pos);
++        } else if (p->qlink_ticks > 1 && nudge && fabsf(pos - cur) < 0.5f) {
+             float d = pos - cur;
+             w->last_pos[i] = pos;
+             if (d * w->qacc[i] < 0) w->qacc[i] = 0;

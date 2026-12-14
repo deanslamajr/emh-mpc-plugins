@@ -1,0 +1,23 @@
+--- tools/shadow_skin.py
++++ tools/shadow_skin.py
+@@ -1293,8 +1293,10 @@
+                             kids.append(c)
+             else:  # enum_h / enum_v: radio group, one image button per option
+                 n = len(w["options"])
++                # (patch, mpc-wavetable-lfo) a when= copy of the same param has its own pictures and definitions
++                wsfx = "_w" + re.sub(r"[^A-Za-z0-9]+", "_", cond(w)) if cond(w) else ""
+                 for o, (x, y, sw, sh) in enumerate(seg_rects(w)):
+-                    img = "sh_seg_%s_%d" % (w["key"], o)
++                    img = "sh_seg_%s_%d%s" % (w["key"], o, wsfx)
+                     lab = w["options"][o]
+                     baked_lab = " " if TITLE_FONT else lab   # see the button block's comment on this placeholder
+                     for state, fill, ink in (("on", SEG_ON, SEG_ON_TX), ("off", SEG_OFF, INK_DIM)):
+@@ -1305,7 +1307,7 @@
+                         script += ["clear|" + under(), draw, "crop|%s|%d|%d|%d|%d" % (ppm, x, y, sw, sh)]
+                         if TITLE_FONT and lab:
+                             label_overlays.append((ppms[-1][1], sw, sh, lab, SEG_ON_TX if state == "on" else INK_DIM))
+-                    key = "shSeg_%s_%d" % (w["key"], o)
++                    key = "shSeg_%s_%d%s" % (w["key"], o, wsfx)
+                     defs[key] = _local(key, [_action("Mouse Down", "Q-Link")],
+                                        [_button(img + "_on.png", img + "_off.png", o, n, sw, sh)])
+                     kids.append(_placed(key, "%s %s" % (name, lab), i, x, y, sw, sh, focus="Yes" if o == 0 else "No"))

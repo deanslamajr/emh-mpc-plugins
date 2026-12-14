@@ -1,0 +1,15 @@
+--- tools/shadow_skin.py
++++ tools/shadow_skin.py
+@@ -1357,6 +1357,12 @@
+                 n = len(w["options"])
+                 # (patch, mpc-wavetable-lfo) a when= copy of the same param has its own pictures and definitions
+                 wsfx = "_w" + re.sub(r"[^A-Za-z0-9]+", "_", cond(w)) if cond(w) else ""
++                # (patch 10, mpc-wavetable-lfo) a copy of the same param with segments of another size (swlt's TRACE keys on
++                # the LFO tab and on the Dest pages) has its own pictures and definitions; the first size keeps the old names
++                seg_size = globals().setdefault("_SEG_SIZE", {})
++                r0 = seg_rects(w)[0]
++                if seg_size.setdefault(w["key"], (r0[2], r0[3])) != (r0[2], r0[3]):
++                    wsfx += "_%dx%d" % (r0[2], r0[3])
+                 for o, (x, y, sw, sh) in enumerate(seg_rects(w)):
+                     img = "sh_seg_%s_%d%s" % (w["key"], o, wsfx)
+                     lab = w["options"][o]

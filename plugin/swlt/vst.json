@@ -1,0 +1,15 @@
+{
+  "name": "Super Wavetable LFO Turbo",
+  "vendor": "EMH",
+  "uid": "EmWT",
+  "version": 600,
+  "so": "super_wavetable_lfo_turbo.so",
+  "params": "params.json",
+  "layout": "layout.conf",
+  "art": "html",
+  "targets": ["aarch64"],
+  "cc": false,
+  "nrpn": false,
+  "defines": { "HAS_SONG_POS": 1, "PARAM_TEXT_MAX": 48, "TRACE_THREAD": 1, "PARAM_NAME_MAX": 96, "PAGE_SIGNAL": 1, "OPTION_ANSWER_INDEX": 1 },
+  "build": { "root": "../..", "sources": ["plugin/swlt/engine.c", "core/lfo_core.c"], "cflags": ["-Icore"], "libs": ["-lm"] }
+}

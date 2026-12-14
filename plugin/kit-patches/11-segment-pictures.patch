@@ -1,0 +1,45 @@
+--- tools/shadow_skin.py
++++ tools/shadow_skin.py
+@@ -250,6 +250,15 @@
+ def look_of(w, base_dir="."):
+     """w's look (skin_assets.look_of with this layout's defaults), or None for the renderer's own drawing."""
+     return skin_assets.look_of(w, LOOK_DEFAULTS, base_dir)
++
++
++def opt_look(lk, o):
++    """(patch 11, mpc-wavetable-lfo) the look of option o of an enum: each "@" in its img= and img_on= file names becomes
++    the option's index, so every segment can show its own picture (swlt's TRIG lists: a name and a hint per row).
++    Without "@" the look is lk itself."""
++    if not lk or not any("@" in str(lk.get(a, "")) for a in ("img", "img_on")):
++        return lk
++    return {a: (v.replace("@", str(o)) if a in ("img", "img_on") else v) for a, v in lk.items()}
+ 
+ 
+ def expand_pictures(widgets):
+@@ -781,8 +790,12 @@
+             lk = look_of(w, base_dir)
+             if w["kind"] == "meter" and not lk:
+                 raise SystemExit("layout: meter %s needs strip= (its filmstrip)" % w.get("key"))
+-            if lk and skin_assets.check(w, lk):
+-                raise SystemExit("layout: %s %s: %s" % (w["kind"], w.get("key") or w.get("title", ""), skin_assets.check(w, lk)))
++            # (patch 11, mpc-wavetable-lfo) an enum's img= / img_on= with "@" has one picture per option: check each
++            for lk_o in ([opt_look(lk, o) for o in range(len(w.get("options") or [0]))]
++                         if lk and w["kind"] in ("enum_h", "enum_v") and opt_look(lk, 0) != lk else [lk]):
++                if lk_o and skin_assets.check(w, lk_o):
++                    raise SystemExit("layout: %s %s: %s" % (w["kind"], w.get("key") or w.get("title", ""),
++                                                            skin_assets.check(w, lk_o)))
+             if w["kind"] == "art" and not os.path.isfile(os.path.join(base_dir, w["file"])):
+                 raise SystemExit("layout: art file=%s: no such file" % w["file"])
+             if (lk or w["kind"] == "art") and not html:
+@@ -1367,9 +1380,10 @@
+                     img = "sh_seg_%s_%d%s" % (w["key"], o, wsfx)
+                     lab = w["options"][o]
+                     baked_lab = " " if TITLE_FONT else lab   # see the button block's comment on this placeholder
++                    lk_o = opt_look(lk, o)   # (patch 11) a picture of its own per option, if the file names have "@"
+                     for state, fill, ink in (("on", SEG_ON, SEG_ON_TX), ("off", SEG_OFF, INK_DIM)):
+                         draw = ("lseg|%d|%d|%d|%d|%d|%s|%s|%s" % (x, y, sw, sh, state == "on", SEG_ON_TX if state == "on" else INK,
+-                                                                   baked_lab, skin_assets.encode(lk))
++                                                                   baked_lab, skin_assets.encode(lk_o))
+                                 if lk else "seg|%d|%d|%d|%d|%s|%s|%s" % (x, y, sw, sh, fill, ink, baked_lab))
+                         ppm = art("%s_%s" % (img, state))
+                         script += ["clear|" + under(), draw, "crop|%s|%d|%d|%d|%d" % (ppm, x, y, sw, sh)]

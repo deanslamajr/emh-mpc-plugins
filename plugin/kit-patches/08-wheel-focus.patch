@@ -1,0 +1,50 @@
+--- tools/shadow_skin.py
++++ tools/shadow_skin.py
+@@ -36,6 +36,13 @@
+                                                         label_align=center needs the browser renderer, "art": "html")
+     menu    cx= cy= w= h= label="..." key=<param>      (value text; tap opens MPC's native picker -- which
+                                                          opens EMPTY for a VST2, see docs/NOTES.md; use popup)
++    wheel   cx= cy= w= h= key=<param> press=<param> [focus=RRGGBB [focus_w=<px>] [focus_fill=AARRGGBB]]
++                                                       (a data-wheel target: draws nothing. focus= (patch 08,
++                                                        mpc-wavetable-lfo): MPC draws this ring of focus_w px
++                                                        (default 3) and focus_fill (default none) over the
++                                                        area while the wheel control has MPC's focus, so a
++                                                        page can show where the wheel goes. Without focus= the
++                                                        focus look stays transparent, as on every control.)
+     popup   cx= cy= w= h= label="..." key=<param> [options="A,B,.."] [cols=<n>] [groups="Title:count[:headFill[:headInk[:optFill[:optInk]]]],.."] [cw=<option cell width>] [wheel=1] [accent=<hex|none>] [field=none]
+                                                        (value text; tap opens a drawn option list, a pick closes it.
+                                                         Needs the hidden "<param>__open" param: popup_params())
+@@ -664,9 +671,10 @@
+                                   "hideQLinkBounds": not QLINK_COLUMNS, "componentsData": children}}
+ 
+ 
+-def _focus(w, h):
+-    return _sub("Focus", {"version": 1, "backgroundColour": "00000000", "outlineColour": "00000000",
+-                          "backgroundInset": 2.0, "outlineThickness": 0.0},
++def _focus(w, h, outline="00000000", fill="00000000", thick=0.0):
++    """MPC's focus look: shown only while the control has focus. Transparent unless a control opts in (patch 08)."""
++    return _sub("Focus", {"version": 1, "backgroundColour": fill, "outlineColour": outline,
++                          "backgroundInset": 2.0, "outlineThickness": thick},
+                 _bounds(0, 0, w, h, visible="WhenFocussed"), "Focus")
+ 
+ 
+@@ -1201,7 +1209,18 @@
+                 # the extra handle "Press". It draws nothing and has no touch action, so a tap on it does nothing.
+                 x, y, rw, rh = w["cx"] - w["w"] // 2, w["cy"] - w["h"] // 2, w["w"], w["h"]
+                 key = "shWheel_%dx%d" % (rw, rh)
+-                defs.setdefault(key, _local(key, [_action("Enter Pressed", "Toggle Switch", handle="Press")], [_focus(rw, rh)]))
++                fo = []
++                if w.get("focus"):
++                    # focus= (patch 08, mpc-wavetable-lfo, 2026-12-02): the Focus part of this wheel gets a look, a ring
++                    # and a fill that MPC draws while the wheel has its focus (the orange box of docs/NOTES.md, made
++                    # transparent for every control: here it is wanted, on one control that asks for it). The Focus
++                    # part carries colours only, no picture.
++                    ring, fill = str(w["focus"]).lstrip("#")[-6:], str(w.get("focus_fill", "00000000")).lstrip("#")
++                    thick = float(w.get("focus_w", 3))
++                    fo = ["ff" + ring.lower(), fill.lower() if len(fill) == 8 else "ff" + fill.lower(), thick]
++                    key += "_f%s_%s_%g" % (fo[0], fo[1], thick)
++                defs.setdefault(key, _local(key, [_action("Enter Pressed", "Toggle Switch", handle="Press")],
++                                            [_focus(rw, rh, *fo) if fo else _focus(rw, rh)]))
+                 kids.append(_placed(key, name, i, x, y, rw, rh, focus="Yes", extra={"Press": index[w["press"]]}))
+             elif kind == "readout":
+                 x, y, rw, rh = w["cx"] - w["w"] // 2, w["cy"] - w["h"] // 2, w["w"], w["h"]

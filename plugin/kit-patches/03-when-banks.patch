@@ -1,0 +1,25 @@
+--- tools/shadow_skin.py
++++ tools/shadow_skin.py
+@@ -847,7 +847,9 @@
+         # when= widgets: per mode, the background redrawn with that mode's baked parts, cropped to them
+         modes = {}
+         for w in tab["widgets"]:
+-            if cond(w):
++            if cond(w) and banks_of(w):   # (patch, mpc-wavetable-lfo) a mode image on some sub-pages only
++                modes.setdefault(("when+banks", cond(w), w["banks"]), []).append(w)
++            elif cond(w):
+                 modes.setdefault(cond(w), []).append(w)
+             elif banks_of(w) and baked_rect(w):   # baked parts on some sub-pages only: their own image, filtered below
+                 modes.setdefault(("banks", w["banks"]), []).append(w)
+@@ -866,7 +868,10 @@
+             decor.append((img, bx, by, base + ws))
+             c = _sub("Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": img + ".png"},
+                      _bounds(bx, by - Y_OFF, bw, bh), "Mode")
+-            if isinstance(hnd, tuple):
++            if isinstance(hnd, tuple) and hnd[0] == "when+banks":
++                kid_banks[id(c)] = banks_of({"banks": hnd[2]})
++                c["bounds"]["additionalInvalidatingHandles"] = [hnd[1]]
++            elif isinstance(hnd, tuple):
+                 kid_banks[id(c)] = banks_of({"banks": hnd[1]})
+             else:
+                 c["bounds"]["additionalInvalidatingHandles"] = [hnd]

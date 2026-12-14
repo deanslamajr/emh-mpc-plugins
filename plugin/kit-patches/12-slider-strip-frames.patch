@@ -1,0 +1,13 @@
+--- tools/shadow_skin.py
++++ tools/shadow_skin.py
+@@ -1094,7 +1094,9 @@
+                 sw_, sh_ = w["w"], w["h"]
+                 vert = kind == "slider_v"
+                 img = "sh_%s_%dx%d%s" % (kind, sw_, sh_, sfx)
+-                nfr = strip_frames(sh_)
++                # (patch 12, mpc-wavetable-lfo) a slider with a ready strip (strip= and frames=) keeps at most that many
++                # frames: swlt's bipolar FADE slider, 604 x 44, has 21 (2.2 MB decoded) where the height gives 128 (13.6 MB)
++                nfr = strip_frames(sh_, int(lk["frames"])) if lk and lk.get("strip") and lk.get("frames") else strip_frames(sh_)
+                 img += "_f%d" % nfr if nfr != FRAMES else ""
+                 sliders.add((img, sw_, sh_, vert, lid, nfr))
+                 # as stock skins (Electric slider_distance 250x6969 = 101 frames of 69): frames of the slider's own

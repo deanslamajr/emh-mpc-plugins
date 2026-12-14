@@ -1,0 +1,95 @@
+--- wrapper/engine.h
++++ wrapper/engine.h
+@@ -45,6 +45,15 @@
+  * it out. */
+ int mpc_engine_changed(void *inst, char *key, int len) __attribute__((weak));
+ 
++/* (patch, mpc-wavetable-lfo) Optional, and only in a port built with "defines": {"PAGE_SIGNAL": 1}: the wrapper calls
++ * this each time the host's main thread (MPC's "MPC 3 Main") asks for a parameter's value text (opcode 7,
++ * effGetParamDisplay) or its name (opcode 8, effGetParamName), before it answers the call. MPC's main thread reads
++ * these only while the plugin's page is on the screen, so an engine can tell from the calls whether its page shows
++ * (vst2_wrap.c, PAGE_SIGNAL). Called on the host's thread WITHOUT the engine lock, and it must be safe on the audio
++ * thread: atomics only, no lock, no allocation, no file I/O. `index` is as the host gave it and can be outside the
++ * parameter list. A weak symbol, as mpc_engine_changed: an engine that doesn't define it is unaffected. */
++void mpc_engine_host_read(void *inst, int opcode, int index) __attribute__((weak));
++
+ /* Optional, MPC Sample only (vst.json "sample_page", wrapper/sample_page.h): draw into the page's free area, the rectangle
+  * x, y, w, h of px (0xRRGGBB, row-major, stride pixels a row), below the page's readouts and above its knobs. Called on the
+  * page's own thread at its frame rate, while the page is on screen, WITHOUT the engine lock: read state the way a screen
+--- wrapper/vst2_wrap.c
++++ wrapper/vst2_wrap.c
+@@ -1049,10 +1049,74 @@
+  * one-shot trigger ("momentary": true), 0 otherwise. MPC never sends it, and a plugin built before
+  * this existed returns 0 from the default branch, which the bench reads as "no triggers known". */
+ #define EFF_MPC_IS_MOMENTARY 0x7F01
++
++#ifdef PAGE_SIGNAL
++/* (patch, mpc-wavetable-lfo) PAGE_SIGNAL: tell the engine when the host's main thread asks for a parameter's value text
++ * or name (the dispatcher opcodes 7 and 8). MPC's main thread ("MPC 3 Main") makes these reads only while the plugin's
++ * page is on the screen: about 50 a second after the plugin reports changes, and the names of all parameters in the
++ * second in which the page opens. Other threads read all the time, in every state, and are not passed on (device,
++ * 2026-12-01). The kit has no "page shown" message, so the engine works it out from these calls
++ * (engine.h, mpc_engine_host_read).
++ *
++ * The path can run on any of the host's threads, also the audio thread, so it never locks, allocates or touches a file,
++ * and it has no thread-local variable: an initial-exec one puts the plugin's whole TLS block (Mod Runner's is 32 KB) in
++ * the loader's small static TLS reserve, and MPC's dlopen of the plugin then fails (device, 2026-12-01); the default
++ * model may allocate at a thread's first read. Instead a static table of PAGE_TIDS slots holds a thread id and its
++ * answer: a thread is asked for its name once, at its first call here (prctl, one system call), and claims a free slot
++ * with a compare-and-swap. A slot is written only by the thread whose id it holds and read only by a thread with that
++ * id, so the answer needs no ordering. Each call costs one more system call (gettid) and a scan of at most PAGE_TIDS
++ * slots. A table that is full is still correct: a thread without a slot reads its name at each call. A thread that
++ * changes its name later keeps its first answer.
++ * Thread ids: slots are never freed, and Linux can give an ended thread's id to a new thread (only after the id counter
++ * wraps at pid_max), which then gets the old answer. That is accepted: "MPC 3 Main" is MPC's main thread, it starts
++ * before plugins load and runs until the app ends, so its id is never reused while the plugin is loaded (no stale
++ * "main" answer), and it never takes over an id that another thread had here (no stale "other" answer for it). Another
++ * thread with a reused id gets "other", which is right. (pthread_self() would be cheaper but glibc reuses those at
++ * once, with the thread's cached stack.) The engine is called without the engine lock. Only a port that sets
++ * PAGE_SIGNAL in vst.json "defines" has this code. */
++#include <stdatomic.h>
++#include <sys/prctl.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++#ifndef PAGE_SIGNAL_THREAD
++#define PAGE_SIGNAL_THREAD "MPC 3 Main"
++#endif
++#define PAGE_TIDS 16
++static _Atomic int page_tid[PAGE_TIDS];                /* 0: a free slot; slots fill from the first */
++static _Atomic signed char page_verdict[PAGE_TIDS];    /* 1: the main thread, -1: another, 0: not written yet */
++static int page_from_main(void) {
++    int tid = (int)syscall(SYS_gettid);
++    for (int i = 0; i < PAGE_TIDS; i++) {
++        int t = atomic_load_explicit(&page_tid[i], memory_order_relaxed);
++        if (t == tid) {
++            int s = atomic_load_explicit(&page_verdict[i], memory_order_relaxed);
++            if (s) return s > 0;
++            break;
++        }
++        if (!t) break;
++    }
++    char nm[16] = {0};
++    prctl(PR_GET_NAME, (unsigned long)nm, 0, 0, 0);
++    nm[15] = 0;
++    signed char s = strcmp(nm, PAGE_SIGNAL_THREAD) ? -1 : 1;
++    for (int i = 0; i < PAGE_TIDS; i++) {
++        int t = 0;
++        if (atomic_compare_exchange_strong(&page_tid[i], &t, tid) || t == tid) {
++            atomic_store_explicit(&page_verdict[i], s, memory_order_relaxed);
++            break;
++        }
++    }
++    return s > 0;
++}
++#endif
+ 
+ static intptr_t dispatcher(AEffect *e, int32_t op, int32_t idx, intptr_t v, void *p, float o) {
+     wrap_t *w = e->object;
+     (void)o;
++#ifdef PAGE_SIGNAL
++    if ((op == effGetParamDisplay || op == effGetParamName) && mpc_engine_host_read && page_from_main())
++        mpc_engine_host_read(w->dsp, op, idx);
++#endif
+     switch (op) {
+     case effOpen: return 1;
+     case EFF_MPC_IS_MOMENTARY:

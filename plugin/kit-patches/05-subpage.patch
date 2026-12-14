@@ -1,0 +1,61 @@
+--- tools/shadow_skin.py
++++ tools/shadow_skin.py
+@@ -22,7 +22,12 @@
+                                                         Pressed fill is theme_accent (or theme_btn_on=). tsize= with
+                                                         get= draws that parameter's text in Titillium on the button.
+                                                         A transparent hit plate sits on top of that caption so the
+-                                                        tap fires the trigger, not the text parameter.)
++                                                        tap fires the trigger, not the text parameter.
++                                                        subpage=N: the tap also shows sub-page N (from 0, in the order
++                                                        of the tab's qlinks lines) of the button's own tab, through MPC's
++                                                        "SubTab/<tab>" handle, as AIR's Fabric and Iona do. The key is
++                                                        lit while that sub-page shows. A tab with subpage= keys has 5
++                                                        sub-pages at most: see the code.)
+     enum_h  cx= cy= label="..." key=<param> [options="A,B,.."] [sw=<px>] [rows=<n>]
+     enum_v  cx= cy= label="..." key=<param> [options="A,B,.."] [sw=<px>]   (options default to the param's)
+     slider_v cx= cy= w= h= label="..." key=<param>     (vertical slider; value text below)
+@@ -1037,9 +1042,31 @@
+                     hit = write_hit_png(skin_dir, bw, bh)
+                     parts.append(_button(hit, hit, 1, 1, bw, bh))
+                     key += sig
++                sp_ = str(w.get("subpage") or "")
++                if sp_:
++                    # subpage=N (Mod Runner kit patch 05, device-tested on the Live III with MPC 3.10.0, 2026-11-27): the
++                    # key's Button writes MPC's "SubTab/<tab>" handle, so one tap fires the trigger and shows sub-page N.
++                    # The Button's form is that of Iona's and Fabric's tab keys. MPC does not show sub-page buttonId: it
++                    # scales buttonId by the group. Seen: group 3 on 3 sub-pages, ids 0, 1, 2 showed 0, 2 and a blank
++                    # page. Group 2 on 2, id 1: blank. Group 5 on 2 and on 3 sub-pages: id = sub-page. Two rules fit:
++                    # round(id / (group - 1) x sub-pages) and round(id / (group - 1) x 4). A group of 5 is exact under
++                    # both, for up to 5 sub-pages. So the group is always 5, and a tab has 5 sub-pages at most.
++                    nsub = max(1, len(tab["qlinks"]))
++                    if nsub > 5:
++                        raise SystemExit("layout: button %s: tab %r has %d sub-pages, subpage= is tested for 5 at most" % (w["key"], tab["name"], nsub))
++                    if not sp_.isdigit() or int(sp_) >= nsub:
++                        raise SystemExit("layout: button %s: subpage=%s, but tab %r has %d sub-pages" % (w["key"], sp_, tab["name"], nsub))
++                    if live_cap:
++                        raise SystemExit("layout: button %s: subpage= does not go with get=" % w["key"])
++                    parts[1] = _sub("Button", {"version": 1, "onImage": img + "_on.png", "offImage": img + "_off.png",
++                                               "buttonId": int(sp_) * (4 if nsub == 2 else 1), "numButtonsInGroup": 5, "handleName": "Tab"},  # swlt PK2 (2026-12-11, device): on a 2-sub-page tab id 1 showed sub-page 0, id 4 shows sub-page 1
++                                    _bounds(0, 0, bw, bh), "Button")
++                    key += "_sp%s" % sp_
+                 defs[key] = _local(key, [_action("Mouse Down", "Toggle Switch"),
+                                          _action("Enter Pressed", "Toggle Switch")], parts)
+                 kids.append(_placed(key, name, i, x, y, bw, bh, extra=extra))
++                if sp_:
++                    kids[-1]["handle remapping"]["map"].append({"key": "Tab", "value": "SubTab/%d" % t})
+             elif kind in ("slider_v", "slider_h"):
+                 sw_, sh_ = w["w"], w["h"]
+                 vert = kind == "slider_v"
+--- tools/skin_check.py
++++ tools/skin_check.py
+@@ -208,7 +208,9 @@
+             p = _param(c)
+             for sub in defs.get(c["componentData"]["type"], {}).get("componentsData", []):
+                 d = sub["componentData"]
+-                if p is not None and d["type"] == "Button" and d["data"].get("numButtonsInGroup", 1) > 1:
++                # a Button on another handle (a sub-page key's "Tab", kit patch 05) is not an option of the parameter
++                if p is not None and d["type"] == "Button" and d["data"].get("numButtonsInGroup", 1) > 1 \
++                        and d["data"].get("handleName", "Data") == "Data":
+                     vis = tuple(sorted(c["bounds"].get("additionalInvalidatingHandles", [])))
+                     g = groups.setdefault((p, vis), [d["data"]["numButtonsInGroup"], set()])
+                     g[1].add(d["data"]["buttonId"])

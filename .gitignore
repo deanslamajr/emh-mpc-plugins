@@ -1,0 +1,5 @@
+build/
+plugin/*/build/
+*.log
+__pycache__/
+plugin/*/vst.dev.json

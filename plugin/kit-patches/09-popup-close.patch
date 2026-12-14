@@ -1,0 +1,45 @@
+--- tools/shadow_skin.py
++++ tools/shadow_skin.py
+@@ -45,6 +45,8 @@
+                                                         focus look stays transparent, as on every control.)
+     popup   cx= cy= w= h= label="..." key=<param> [options="A,B,.."] [cols=<n>] [groups="Title:count[:headFill[:headInk[:optFill[:optInk]]]],.."] [cw=<option cell width>] [wheel=1] [accent=<hex|none>] [field=none]
+                                                        (value text; tap opens a drawn option list, a pick closes it.
++                                                        A tap on the option already chosen closes it too (patch 09,
++                                                        mpc-wavetable-lfo: a close key over that option).
+                                                         Needs the hidden "<param>__open" param: popup_params())
+     stepper cx= cy= w= h= label="..." key=<param> [label_align=center]   (live text;
+                                                         arrows = <param>_prev / <param>_next;
+@@ -1154,7 +1156,8 @@
+             elif kind == "popup":
+                 # Data = the "open" flag (a tap toggles it); Text = the enum, whose value the field shows.
+                 # The list is visible only while open (IndexedEnabling, docs/NOTES.md) and is one radio
+-                # group on the enum; the wrapper clears "open" when an option is picked.
++                # group on the enum; the wrapper clears "open" when an option is picked, and the close key over the
++                # chosen option (patch 09) clears it for a tap that picks nothing new.
+                 oi = index[w["key"] + OPEN_SUFFIX]
+                 x, y, rw, rh = w["cx"] - w["w"] // 2, w["cy"] - w["h"] // 2, w["w"], w["h"]
+                 acc = w.get("accent") or ACCENT   # per-control field text colour (accent=)
+@@ -1199,9 +1202,22 @@
+                     defs[okey] = _local(okey, [_action("Mouse Down", "Q-Link")],
+                                         [_button(img + "_on.png", img + "_off.png", o, n, ow, oh)])
+                     parts.append(_placed(okey, "%s %s" % (name, w["options"][o]), i, ox, oy, ow, oh, focus="No"))
++                    # (patch 09, mpc-wavetable-lfo, 2026-12-03) A tap on the option that is already chosen sets the enum
++                    # to the value it has, and MPC sends nothing for that, so the wrapper never sees the pick and the list
++                    # stayed open. Over that one option lies a close key: its tap toggles "open" (1 -> 0), a change MPC
++                    # does send, as a second tap on the field does. It shows the option's chosen picture, so the list
++                    # looks the same. Shown while the list is open AND the enum is at option o (two IndexedEnabling
++                    # handles; MPC shows a component only while all its handles hold, as studio.py's preview models it).
++                    ckey = "shPopClose_%s_%dx%d" % (img, ow, oh)
++                    defs.setdefault(ckey, _local(ckey, [_action("Mouse Down", "Toggle Switch")],
++                                                 [_sub("Image", {"version": 2, "imageType": "Regular", "colour": "0",
++                                                                 "image": img + "_on.png"}, _bounds(0, 0, ow, oh), "Image")]))
++                    c = _placed(ckey, "%s %s close" % (name, w["options"][o]), oi, ox, oy, ow, oh, focus="No")
++                    c["bounds"]["additionalInvalidatingHandles"] = ["IndexedEnabling/%d/%d/Parameter %d" % (o, n, i)]
++                    parts.append(c)
+                 for c in parts:
+                     c["bounds"]["showWhenDataModelInvalid"] = "Show"
+-                    c["bounds"]["additionalInvalidatingHandles"] = [shown]
++                    c["bounds"]["additionalInvalidatingHandles"] = [shown] + c["bounds"]["additionalInvalidatingHandles"]   # patch 09: + the close key's own
+                 on_top += parts
+             elif kind == "wheel":
+                 # A data-wheel target: a small invisible control the host can focus. The wheel edits its parameter (key=, a whole-number

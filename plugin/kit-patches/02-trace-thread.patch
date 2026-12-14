@@ -1,0 +1,118 @@
+--- wrapper/vst2_wrap.c
++++ wrapper/vst2_wrap.c
+@@ -242,6 +242,9 @@
+ #ifdef DISPLAY_REV_THREAD
+     pthread_t rev_th; volatile int rev_stop; int rev_th_on;   /* the display_rev reporter thread (see rev_scan) */
+ #endif
++#ifdef TRACE_THREAD
++    pthread_t trace_th; volatile int trace_stop; int trace_th_on;   /* the live trace reporter (see trace_thread) */
++#endif
+     float open[NPARAMS];     /* popup "open" flags (popup.h): kept here, never sent to the DSP or saved */
+     char *chunk;             /* STATE_MAX bytes, allocated with the instance (never on the audio thread) */
+     pthread_mutex_t lock;    /* one engine call at a time: see eng_set() */
+@@ -699,6 +702,77 @@
+         struct timespec ts = {DISPLAY_REV_MS / 1000, (DISPLAY_REV_MS % 1000) * 1000000L};
+         nanosleep(&ts, NULL);
+         if (!w->rev_stop) rev_scan(w);
++    }
++    return NULL;
++}
++#endif
++
++#ifdef TRACE_THREAD
++/* (patch, mpc-wavetable-lfo) TRACE_THREAD: a live trace drawn by read-only column params. A normal-priority thread of
++ * the wrapper's own (never the audio thread) asks the engine once a tick for "trace_tick", under one lock. The reply is
++ * "<tick_us> <budget> <first> <n> <hex>": n columns from param <first>, two hex digits each (0..255), or ".." for a
++ * param inside the range that is not a column (it is never reported). The thread reports
++ * the columns that moved since it last reported them, the biggest moves first, at most <budget> a tick, with
++ * audioMasterAutomate (the host is never called with the lock held). Then it hands back "trace_stat" =
++ * "<reported> <candidates> <sum_us> <max_us> <late>", the time spent inside the host calls and whether the tick was
++ * late by more than one tick. tick_us 0 = idle: it asks again every 50 ms. */
++#include <time.h>
++#define TRACE_MAX 768
++static int64_t trace_us(void) {
++    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
++}
++static int trace_hex(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
++static void *trace_thread(void *arg) {
++    wrap_t *w = arg;
++    pthread_setname_np(pthread_self(), "vst-trace");
++    int shown[TRACE_MAX], val[TRACE_MAX], cand[TRACE_MAX];
++    for (int i = 0; i < TRACE_MAX; i++) shown[i] = -1;
++    char buf[64 + 2 * TRACE_MAX], st[96];
++    int64_t next = trace_us();
++    while (!w->trace_stop) {
++        int tick_us = 0, budget = 0, first = 0, n = 0, off = 0;
++        if (eng_get(w, "trace_tick", buf, sizeof buf) <= 0 ||
++            sscanf(buf, "%d %d %d %d %n", &tick_us, &budget, &first, &n, &off) < 4 || tick_us <= 0) {
++            struct timespec ts = {0, 50000000};
++            nanosleep(&ts, NULL);
++            next = trace_us();
++            continue;
++        }
++        if (n > TRACE_MAX) n = TRACE_MAX;
++        if (n < 0) n = 0;
++        int nc = 0;
++        for (int i = 0; i < n; i++) {
++            const char *h = buf + off + 2 * i;
++            if (h[0] == '.' && h[1] == '.') continue;   /* ".." : a param in the range that is not a column */
++            int a = trace_hex(h[0]), b = a < 0 ? -1 : trace_hex(h[1]);
++            if (b < 0) { n = i; break; }
++            val[i] = a * 16 + b;
++            if (val[i] != shown[i] && first + i < NPARAMS) cand[nc++] = i;
++        }
++        int ncand = nc, sent = 0;
++        int64_t sum = 0, mx = 0;
++        for (int k = 0; k < budget && nc > 0; k++) {   /* the biggest move left: at most 256 x 256 compares a tick */
++            int best = 0;
++            for (int j = 1; j < nc; j++) {
++                int mj = shown[cand[j]] < 0 ? 256 : abs(val[cand[j]] - shown[cand[j]]);
++                int mb = shown[cand[best]] < 0 ? 256 : abs(val[cand[best]] - shown[cand[best]]);
++                if (mj > mb) best = j;
++            }
++            int i = cand[best]; cand[best] = cand[--nc];
++            shown[i] = val[i];
++            int64_t t0 = trace_us();
++            w->master(&w->fx, audioMasterAutomate, first + i, 0, 0, val[i] / 255.0f);
++            int64_t dt = trace_us() - t0;
++            sum += dt; if (dt > mx) mx = dt;
++            sent++;
++        }
++        next += tick_us;
++        int64_t now = trace_us(), late = now > next + tick_us;
++        if (late) next = now;
++        snprintf(st, sizeof st, "%d %d %lld %lld %d", sent, ncand, (long long)sum, (long long)mx, (int)late);
++        eng_set(w, "trace_stat", st);
++        int64_t wait = next - trace_us();
++        if (wait > 0) { struct timespec ts = {(time_t)(wait / 1000000), (long)(wait % 1000000) * 1000}; nanosleep(&ts, NULL); }
+     }
+     return NULL;
+ }
+@@ -1036,6 +1110,9 @@
+ #endif
+ #ifdef DISPLAY_REV_THREAD
+         if (w->rev_th_on) { w->rev_stop = 1; pthread_join(w->rev_th, NULL); }
++#endif
++#ifdef TRACE_THREAD
++        if (w->trace_th_on) { w->trace_stop = 1; pthread_join(w->trace_th, NULL); }
+ #endif
+         g_api->destroy(w->dsp);
+         pthread_mutex_destroy(&w->lock);
+@@ -1172,6 +1249,17 @@
+         pthread_attr_destroy(&ta);
+     }
+ #endif
++#ifdef TRACE_THREAD
++    {   /* normal priority, explicit (not inherited from the creating thread), as the display_rev thread */
++        pthread_attr_t ta; struct sched_param sp = {0};
++        pthread_attr_init(&ta);
++        pthread_attr_setinheritsched(&ta, PTHREAD_EXPLICIT_SCHED);
++        pthread_attr_setschedpolicy(&ta, SCHED_OTHER);
++        pthread_attr_setschedparam(&ta, &sp);
++        w->trace_th_on = pthread_create(&w->trace_th, &ta, trace_thread, w) == 0;
++        pthread_attr_destroy(&ta);
++    }
++#endif
+     AEffect *e = &w->fx;
+     e->magic = 0x56737450; /* 'VstP' */
+     e->dispatcher = dispatcher;

@@ -1,0 +1,31 @@
+/* Super Wavetable LFO Turbo: the browser renderer's stylesheet (layout.conf art_css=), loaded after the kit's
+ * tools/html_art/default.css. Colours of the "Marquee Day" palette: cream ground, ink, red, blue, yellow.
+ * Only baked artwork uses Chakra Petch. MPC draws live names and values in Titillium Web. */
+
+@font-face { font-family: "Chakra Petch"; font-weight: 700; font-style: italic; src: url("fonts/ChakraPetch-BoldItalic.ttf"); }
+
+:root {
+  --sheen: 0;
+  --shadow: none;
+}
+
+/* step buttons and option segments: an image per state (skin/art), the renderer writes the label on top */
+.button-tx { font-family: "Chakra Petch", var(--font); font-style: italic; font-weight: 700; font-size: 22px;
+             fill: #15171C; letter-spacing: 0.02em; }
+.button.on .button-tx { fill: #FDFDFD; }
+.seg-tx { font-family: "Chakra Petch", var(--font); font-style: italic; font-weight: 700; font-size: 18px;
+          letter-spacing: 0.02em; }
+.look-lit { filter: none; }
+/* The renderer writes a label at the centre of its picture. The box of a key sits up-left of that centre by half its
+ * shadow, and a pressed (selected) key sits down-right by as much. So each label moves with its box (0.4.7, the owner's
+ * S2.2 items 1 and 2: ROUTE and the selected LEVEL, WAVE, OUT were off centre). Buttons with a label all use the 5 px
+ * shadow (make_skin.py big_button_pics), option segments the 3 px one (seg_pics, grey_seg_pics). */
+.button.look-image .button-tx { transform: translate(-2.5px, -2.5px); }
+.button.look-image.on .button-tx { transform: translate(2.5px, 2.5px); }
+.seg.look-image .seg-tx { transform: translate(-1.5px, -1.5px); }
+.seg.look-image.on .seg-tx { transform: translate(1.5px, 1.5px); }
+
+/* sliders: a cream well, a red fill and a yellow thumb with an ink ring */
+.slider-well { fill: #E4D8C3; stroke: #15171C; stroke-width: 2.5px; }
+.slider-fill { fill: #E5262B; }
+.slider-thumb { fill: #FFC61A; stroke: #15171C; stroke-width: 3.5px; }
