@@ -67,7 +67,9 @@
  * Since 0.5.9 its last four are the outputs "dN_mod" (562 .. 565) for the MASTER page's meters, rounded to 0 .. 255
  * and reported only while the page shows, as the picture cells; a read of "dN_mod" still gives the exact value (Mod
  * Runner reads that). The meters move in every Trace mode. The Trace setting is saved in the project, and the last choice made
- * on a running instance goes to <plugin folder>/swlt.prefs, which a new instance reads.
+ * on a running instance goes to <plugin folder>/prefs/swlt.prefs, which a new instance reads (0.6.1: the folder "prefs" is
+ * in the release zip's user_data, so the installer keeps it across an upgrade and an uninstall; a new instance reads the
+ * old place <plugin folder>/swlt.prefs of 0.6.0 and older only when the new file has no value).
  *
  * A quiet screen (the owner's decision, 2026-12-01): 526 of the 599 parameters exist for the plugin's own page ("screen
  * parameters": the picture cells, the text readouts, the step and page keys and the retired "scan";
@@ -90,13 +92,14 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include "engine.h"
 #include "plugin_dir.h"
 #include "lfo_core.h"
 #include "rate_gate.h"
 
 #define SR 44100.0
-#define VERSION "0.6.0"                /* = vst.json "version" 600 (kit docs/PORTING.md); build.sh test checks it */
+#define VERSION "0.6.1"                /* = vst.json "version" 610 (kit docs/PORTING.md); build.sh test checks it */
 #define REPORT_CAP 64                  /* bits of eng_t.reported: the most REPORT_KEYS (0.4.7: 16 -> 64) */
 #define NDEST 4                      /* destinations: fixed, because a VST2 parameter list is fixed */
 #define NLANE 4                      /* lanes A to D of the Route sub-page: a MIDI channel each */
@@ -123,6 +126,8 @@
 static const char GLYPHS[] = " 0123456789./!-:?abcdefghijklmnopqrstuvwxyzBNPR";   /* frame i: GLYPHS[i]; 0 blank */
 #define NGLYPH ((int)sizeof GLYPHS - 1)
 enum { OV_LP = 0, OV_POS = TCOL, OV_RST, OV_N };   /* the overlay bytes, in param order */
+#define PREF_DIR "prefs"             /* 0.6.1: the folder of swlt.prefs in the plugin folder, the release zip's user_data
+                                       (tools/release_zip.sh --user-data): the installer keeps it, not the folder's root */
 #define PREF_AFTER_S 2.0             /* sets in the first seconds of an instance are a project load, not a choice */
 enum { TR_LIVE = 0, TR_PAUSE, TR_OFF, TR_COUNT };
 #define PIC_N ((NDEST + 1) * TCOL + OV_N + TX_N)   /* the picture cells: the columns, the overlays and the text cells */
@@ -416,7 +421,8 @@ typedef struct {
     int in_state;                    /* set_state() is running: its sets are not the owner's choice */
     double created_s;
     _Atomic int pref_dirty;          /* the Trace value + 1, for the worker to write to prefpath */
-    char prefpath[640];
+    char prefpath[640];              /* <plugin folder>/PREF_DIR/swlt.prefs: the worker writes it, making PREF_DIR first */
+    char prefold[640];               /* <plugin folder>/swlt.prefs, 0.6.0 and older: create() reads it, nothing writes it */
 
     /* the page rule (page_tick). The two counters come from MPC's main thread with no lock (mpc_engine_host_read); the
      * rest belongs to the display tick, under the wrapper lock. */
@@ -556,7 +562,11 @@ static void *worker(void *arg) {
         }
         if (f) fflush(f);
         int pd = atomic_exchange(&e->pref_dirty, 0);
-        if (pd > 0) {
+        if (pd > 0) {               /* the worker thread, never the audio thread: the folder first (it may exist) */
+            char pdir[sizeof e->prefpath];
+            snprintf(pdir, sizeof pdir, "%s", e->prefpath);
+            char *sl = strrchr(pdir, '/');
+            if (sl) { *sl = 0; mkdir(pdir, 0755); }
             FILE *p = fopen(e->prefpath, "w");
             if (p) { fprintf(p, "trace=%d\n", pd - 1); fclose(p); }
         }
@@ -668,15 +678,21 @@ static void *create(const char *data_dir) {
     char dir[512];
     if (mpc_plugin_dir(dir, sizeof dir)) {
         snprintf(e->logpath, sizeof e->logpath, "%s/swlt.log", dir);
-        snprintf(e->prefpath, sizeof e->prefpath, "%s/swlt.prefs", dir);
     } else {
         snprintf(e->logpath, sizeof e->logpath, "/tmp/swlt.log");
-        snprintf(e->prefpath, sizeof e->prefpath, "/tmp/swlt.prefs");
+        snprintf(dir, sizeof dir, "/tmp");
     }
-    {   /* the owner's last Trace choice (create() runs on the host's thread, so file I/O is allowed here) */
-        FILE *p = fopen(e->prefpath, "r");
-        int t;
-        if (p) { if (fscanf(p, "trace=%d", &t) == 1 && t >= 0 && t < TR_COUNT) e->trace = t; fclose(p); }
+    snprintf(e->prefpath, sizeof e->prefpath, "%s/" PREF_DIR "/swlt.prefs", dir);
+    snprintf(e->prefold, sizeof e->prefold, "%s/swlt.prefs", dir);
+    {   /* the owner's last Trace choice (create() runs on the host's thread, so file I/O is allowed here): the new place
+         * first, then the old place of 0.6.0 and older, for a file copied there by hand */
+        const char *from[2] = {e->prefpath, e->prefold};
+        for (int k = 0; k < 2; k++) {
+            FILE *p = fopen(from[k], "r");
+            int t, ok = 0;
+            if (p) { if (fscanf(p, "trace=%d", &t) == 1 && t >= 0 && t < TR_COUNT) { e->trace = t; ok = 1; } fclose(p); }
+            if (ok) break;
+        }
     }
     atomic_store(&e->pg_shown, 1);                      /* the page rule starts as shown */
     { uint8_t t[TX_N]; text_cells(e, t); }              /* fills the held texts, so a read of one is never empty */

@@ -1,6 +1,6 @@
 # Super Wavetable LFO Turbo
 
-Super Wavetable LFO Turbo (vendor EMH) is an LFO plugin for the Akai MPC Live III. This manual is for version 0.6.0.
+Super Wavetable LFO Turbo (vendor EMH) is an LFO plugin for the Akai MPC Live III. This manual is for version 0.6.1.
 
 The plugin makes no sound. It plays a wave from one of 26 wavetables and sends it to four destinations. Each
 destination goes out in two ways:
@@ -357,7 +357,9 @@ TRACE sets the animation of all the windows of the plugin, on the DEST tab and o
 - OFF: the windows are empty. This uses the least processor time.
 
 TRACE does not change the MIDI or the Mod outputs. The project saves TRACE. The plugin also keeps your last TRACE
-choice in the file `swlt.prefs` in the plugin folder, and a new instance starts with it.
+choice in the file `prefs/swlt.prefs` in the plugin folder, and a new instance starts with it. The installer keeps the
+`prefs` folder when you upgrade or uninstall the plugin. If `prefs/swlt.prefs` is not there, the plugin reads
+`swlt.prefs` at the top of the plugin folder, where version 0.6.0 and older kept it.
 
 The FORMAT keys on a Q-Link or the data wheel follow MPC's own count. So a turn moves through the formats slowly. A tap
 on a FORMAT key is the fast way.
@@ -807,6 +809,10 @@ Runner sees a new parameter count and asks for PROFILE again.
 
 Version 0.6.0 is the first public version. It adds no parameter and changes no control. It is built with a newer
 version of the porting kit. The MIDI Learn steps now say to set SYNC to FREE while you learn.
+
+Version 0.6.1 adds no parameter and changes no control. It keeps your last TRACE choice in the folder `prefs` of the
+plugin folder, which the installer keeps when you upgrade or uninstall. The upgrade from 0.6.0 to 0.6.1 still loses the
+TRACE choice of 0.6.0, because 0.6.0 kept it in a file that the installer does not keep.
 
 ## Known limits
 

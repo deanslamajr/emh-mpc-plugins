@@ -35,6 +35,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include "lfo_core.h"
 void wrap_trace(int kind, int idx, float value);   /* engine.c: the diagnostic trace */
 
@@ -170,6 +171,10 @@ static void tempo_cycle(int i, int *num, int *den) {
 }
 
 static int fails, checks;
+/* The Trace preference (engine.c PREF_DIR): the sim's plugin folder is /tmp, the folder of the sim binary */
+#define PREF_FOLDER "/tmp/prefs"
+#define PREF_NEW PREF_FOLDER "/swlt.prefs"
+#define PREF_OLD "/tmp/swlt.prefs"
 #define CHECK(c, ...) do { checks++; printf("%s ", (c) ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!(c)) fails++; } while (0)
 
 static const ev_t *(*fake_events)(int *);
@@ -2559,7 +2564,7 @@ static void page_wake_checks(void) {
 
     atomic_store(&mm_quit, 1); pthread_join(mm, NULL);
     atomic_store(&mm_view, MV_OLD);
-    unlink("/tmp/swlt.prefs");                     /* the cases set Trace after 2 s, which a new instance would read */
+    unlink(PREF_NEW);                              /* the cases set Trace after 2 s, which a new instance would read */
 }
 
 /* ---- 0.5.9 (stage 5, the MASTER tab; the build spec of 2026-12-13) ----
@@ -2782,7 +2787,8 @@ static void master_checks(void) {
 }
 
 int main(int argc, char **argv) {
-    unlink("/tmp/swlt.prefs");                         /* the default Trace (Live), not one from an earlier run */
+    unlink(PREF_NEW); unlink(PREF_OLD); rmdir(PREF_FOLDER);   /* the default Trace (Live), not one from an earlier run;
+                                                                 the plugin makes the folder itself */
     void *fa = dlopen("libasound.so.2", RTLD_NOW);
     if (!fa) { printf("FAIL no stand-in libasound.so.2 on LD_LIBRARY_PATH\n"); return 1; }
     fake_events = (const ev_t *(*)(int *))dlsym(fa, "fake_events");
@@ -3785,19 +3791,38 @@ int main(int argc, char **argv) {
         /* the owner's choice (more than 2 s after the instance opened) went to swlt.prefs; a new instance starts with it,
          * and a state chunk sets the instance but not the file */
         nanosleep(&ms300, NULL);
-        char pf[64] = ""; FILE *f = fopen("/tmp/swlt.prefs", "r"); if (f) { if (!fgets(pf, sizeof pf, f)) pf[0] = 0; fclose(f); }
-        CHECK(!strcmp(pf, "trace=2\n"), "swlt.prefs has \"%.*s\" (want trace=2)", (int)strcspn(pf, "\n"), pf);
+        char pf[64] = ""; FILE *f = fopen(PREF_NEW, "r"); if (f) { if (!fgets(pf, sizeof pf, f)) pf[0] = 0; fclose(f); }
+        CHECK(!strcmp(pf, "trace=2\n"), "prefs/swlt.prefs has \"%.*s\" (want trace=2)", (int)strcspn(pf, "\n"), pf);
+        { struct stat st;   /* 0.6.1: the write made the folder prefs/ and did not go to the old place at the root */
+          CHECK(stat(PREF_FOLDER, &st) == 0 && S_ISDIR(st.st_mode) && stat(PREF_OLD, &st) != 0,
+                "0.6.1: the write made the folder %s and wrote no %s (the place of 0.6.0)", PREF_FOLDER, PREF_OLD); }
         AEffect *e2 = open_plugin();
         float t2 = e2->getP(e2, TR);
         e2->d(e2, effSetChunk, 0, 13, "v=2;trace=0;", 0);
         float t3 = e2->getP(e2, TR);
         nanosleep(&ms300, NULL);
-        pf[0] = 0; f = fopen("/tmp/swlt.prefs", "r"); if (f) { if (!fgets(pf, sizeof pf, f)) pf[0] = 0; fclose(f); }
+        pf[0] = 0; f = fopen(PREF_NEW, "r"); if (f) { if (!fgets(pf, sizeof pf, f)) pf[0] = 0; fclose(f); }
         CHECK(t2 == 1.0f && t3 == 0.0f && !strcmp(pf, "trace=2\n"),
               "a new instance starts at Trace %g (want 1, Off), a chunk sets %g (want 0), swlt.prefs stays \"%.*s\"", t2, t3,
               (int)strcspn(pf, "\n"), pf);
         e2->d(e2, effClose, 0, 0, 0, 0);
+        /* 0.6.1: the old place (the root of the plugin folder, 0.6.0 and older) is read only when the new file is absent,
+         * and a write goes only to the new place */
+        f = fopen(PREF_OLD, "w"); if (f) { fputs("trace=1\n", f); fclose(f); }   /* Pause */
+        AEffect *e3 = open_plugin(); float both = e3->getP(e3, TR); e3->d(e3, effClose, 0, 0, 0, 0);
+        unlink(PREF_NEW);
+        e3 = open_plugin(); float only_old = e3->getP(e3, TR); e3->d(e3, effClose, 0, 0, 0, 0);
+        CHECK(both == 1.0f && only_old == 0.5f,
+              "0.6.1: with both files a new instance starts at Trace %g (want 1, Off: the new file wins), with only the old "
+              "file at %g (want 0.5, Pause: the old file is read)", both, only_old);
         S.e->setP(S.e, TR, 0.0f);
+        nanosleep(&ms300, NULL);
+        pf[0] = 0; f = fopen(PREF_NEW, "r"); if (f) { if (!fgets(pf, sizeof pf, f)) pf[0] = 0; fclose(f); }
+        char po[64] = ""; f = fopen(PREF_OLD, "r"); if (f) { if (!fgets(po, sizeof po, f)) po[0] = 0; fclose(f); }
+        CHECK(!strcmp(pf, "trace=0\n") && !strcmp(po, "trace=1\n"),
+              "0.6.1: a choice of Live writes prefs/swlt.prefs \"%.*s\" (want trace=0) and leaves the old file \"%.*s\" "
+              "(want trace=1)", (int)strcspn(pf, "\n"), pf, (int)strcspn(po, "\n"), po);
+        unlink(PREF_OLD);
         setv(P_SYNC, 0); setv(P_MORPH, 0);
         for (int d = 0; d < NDEST; d++) { setv(PD(d, "depth"), 100); setv(PD(d, "center"), 50); }
     }
@@ -3972,7 +3997,7 @@ int main(int argc, char **argv) {
           char want[64];
           snprintf(want, sizeof want, "S idx=%d v=0.250000", P_CC); ts += !strncmp(line, "TRACE ", 6) && strstr(line, want);
           snprintf(want, sizeof want, "G idx=%d v=0.500000", P_CC); tg += !strncmp(line, "TRACE ", 6) && strstr(line, want);
-          hdr += !strncmp(line, "# swlt 0.6.0 ", 13); alsa += !strncmp(line, "ALSA  out port ", 15);
+          hdr += !strncmp(line, "# swlt 0.6.1 ", 13); alsa += !strncmp(line, "ALSA  out port ", 15);
           dash += !strncmp(line, "SEND ", 5) && strstr(line, " lane=- ") != NULL;
           if (!strncmp(line, "SEND ", 5) && strstr(line, " d=1 fmt=")) {
               int a = strstr(line, " ch=1 lane=A ") != NULL, b = strstr(line, " ch=2 lane=B ") != NULL;

@@ -2,7 +2,7 @@
   "name": "Super Wavetable LFO Turbo",
   "vendor": "EMH",
   "uid": "EmWT",
-  "version": 600,
+  "version": 610,
   "so": "super_wavetable_lfo_turbo.so",
   "params": "params.json",
   "layout": "layout.conf",
